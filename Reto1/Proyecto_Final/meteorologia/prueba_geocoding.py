@@ -2,30 +2,7 @@
 
 import sys
 
-import requests
-
-
-URL_GEOCODIFICACION = "https://geocoding-api.open-meteo.com/v1/search"
-
-
-def consultar_municipio(nombre):
-    """Consulta un municipio español y devuelve los resultados de la API."""
-    parametros = {
-        "name": nombre,
-        "count": 10,
-        "language": "es",
-        "format": "json",
-        "countryCode": "ES",
-    }
-
-    respuesta = requests.get(
-        URL_GEOCODIFICACION,
-        params=parametros,
-        timeout=15,
-    )
-    respuesta.raise_for_status()
-    datos = respuesta.json()
-    return datos.get("results", [])
+from open_meteo import buscar_municipios
 
 
 def mostrar_resultados(nombre, resultados):
@@ -39,11 +16,11 @@ def mostrar_resultados(nombre, resultados):
 
     for indice, lugar in enumerate(resultados, start=1):
         print(
-            f"{indice}. {lugar['name']} | "
-            f"{lugar.get('admin1', 'Sin región')} | "
-            f"{lugar.get('country', 'Sin país')} | "
-            f"latitud={lugar['latitude']} | "
-            f"longitud={lugar['longitude']}"
+            f"{indice}. {lugar['nombre']} | "
+            f"{lugar['region'] or 'Sin región'} | "
+            f"{lugar['pais'] or 'Sin país'} | "
+            f"latitud={lugar['latitud']} | "
+            f"longitud={lugar['longitud']}"
         )
 
 
@@ -51,7 +28,7 @@ def main():
     municipios = sys.argv[1:] or ["Jaén"]
 
     for municipio in municipios:
-        resultados = consultar_municipio(municipio)
+        resultados = buscar_municipios(municipio)
         mostrar_resultados(municipio, resultados)
 
 
