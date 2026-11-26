@@ -1,6 +1,7 @@
 """Funciones de análisis y exportación de datos meteorológicos."""
 
 import csv
+from datetime import date
 from pathlib import Path
 from statistics import mean
 
@@ -12,6 +13,19 @@ COLUMNAS_CSV = [
     "temperatura_minima",
     "amplitud_termica",
 ]
+
+
+def formatear_fecha(fecha):
+    """Convierte una fecha ISO al formato de presentación DD/MM/AAAA."""
+    if isinstance(fecha, date):
+        fecha_normalizada = fecha
+    else:
+        try:
+            fecha_normalizada = date.fromisoformat(fecha)
+        except (TypeError, ValueError) as error:
+            raise ValueError("La fecha debe utilizar el formato AAAA-MM-DD.") from error
+
+    return fecha_normalizada.strftime("%d/%m/%Y")
 
 
 def calcular_amplitud_termica(registro):
@@ -88,7 +102,7 @@ def exportar_csv(registros, ruta):
         for registro in registros:
             escritor.writerow(
                 {
-                    "fecha": registro["fecha"],
+                    "fecha": formatear_fecha(registro["fecha"]),
                     "temperatura_media": registro.get("media"),
                     "temperatura_maxima": registro.get("maxima"),
                     "temperatura_minima": registro.get("minima"),
