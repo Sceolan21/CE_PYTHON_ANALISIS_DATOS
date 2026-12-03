@@ -1,14 +1,57 @@
 """Interfaz gráfica de la aplicación meteorológica."""
 
-from datetime import date
+from datetime import date, datetime
+from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
+from matplotlib import dates as mdates
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
 from requests import RequestException
 from tkcalendar import DateEntry
 
-from analisis import formatear_fecha
+from analisis import calcular_resumen, exportar_csv, formatear_fecha
 from open_meteo import buscar_municipios, obtener_temperaturas
+
+
+def crear_figura_temperaturas(registros, nombre_localidad):
+    """Crea la figura con las temperaturas máxima, media y mínima."""
+    if not registros:
+        raise ValueError("No hay resultados para representar.")
+
+    fechas = [
+        datetime.strptime(registro["fecha"], "%Y-%m-%d")
+        for registro in registros
+    ]
+    figura = Figure(figsize=(9, 5), dpi=100)
+    ejes = figura.add_subplot(111)
+    series = (
+        ("maxima", "Máxima", "#d62728"),
+        ("media", "Media", "#ff7f0e"),
+        ("minima", "Mínima", "#1f77b4"),
+    )
+    for clave, etiqueta, color in series:
+        ejes.plot(
+            fechas,
+            [registro.get(clave) for registro in registros],
+            marker="o",
+            markersize=4,
+            linewidth=1.8,
+            label=etiqueta,
+            color=color,
+        )
+
+    ejes.set_title(f"Evolución de las temperaturas — {nombre_localidad}")
+    ejes.set_xlabel("Fecha")
+    ejes.set_ylabel("Temperatura (°C)")
+    ejes.xaxis.set_major_locator(mdates.AutoDateLocator())
+    ejes.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m/%Y"))
+    ejes.grid(True, alpha=0.3)
+    ejes.legend()
+    figura.autofmt_xdate()
+    figura.tight_layout()
+    return figura
 
 
 class AplicacionMeteorologica(tk.Tk):
@@ -17,13 +60,14 @@ class AplicacionMeteorologica(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Consulta meteorológica histórica")
-        self.geometry("980x700")
-        self.minsize(820, 600)
+        self.geometry("1000x780")
+        self.minsize(860, 680)
 
         self.municipio = tk.StringVar()
         self.estado = tk.StringVar(value="Aplicación preparada.")
         self.localidades = []
         self.registros = []
+        self.localidad_consultada = None
 
         self._configurar_estilos()
         self._crear_interfaz()
@@ -150,7 +194,7 @@ class AplicacionMeteorologica(tk.Tk):
         self.boton_consultar.grid(row=0, column=4)
 
     def _crear_tabla(self, contenedor):
-        """Crea la tabla que mostrará los resultados diarios."""
+        """Crea la tabla, el resumen y las acciones sobre los resultados."""
         marco = ttk.LabelFrame(contenedor, text="3. Resultados", padding=12)
         marco.grid(row=4, column=0, sticky="nsew")
         marco.columnconfigure(0, weight=1)
@@ -181,6 +225,73 @@ class AplicacionMeteorologica(tk.Tk):
         )
         desplazamiento.grid(row=0, column=1, sticky="ns")
         self.tabla_resultados.configure(yscrollcommand=desplazamiento.set)
+
+        self._crear_resumen(marco)
+        self._crear_acciones_resultados(marco)
+
+    def _crear_resumen(self, marco_resultados):
+        """Crea los indicadores estadísticos del periodo consultado."""
+        marco = ttk.LabelFrame(
+            marco_resultados,
+            text="Resumen del periodo",
+            padding=10,
+        )
+        marco.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        for columna in range(5):
+            marco.columnconfigure(columna, weight=1)
+
+        self.resumen_variables = {
+            "numero_dias": tk.StringVar(value="—"),
+            "temperatura_media": tk.StringVar(value="—"),
+            "maxima_absoluta": tk.StringVar(value="—"),
+            "minima_absoluta": tk.StringVar(value="—"),
+            "amplitud_media": tk.StringVar(value="—"),
+        }
+        indicadores = (
+            ("Días", "numero_dias"),
+            ("Media", "temperatura_media"),
+            ("Máxima absoluta", "maxima_absoluta"),
+            ("Mínima absoluta", "minima_absoluta"),
+            ("Amplitud media", "amplitud_media"),
+        )
+        for columna, (titulo, clave) in enumerate(indicadores):
+            ttk.Label(marco, text=titulo).grid(
+                row=0,
+                column=columna,
+                padx=8,
+                sticky="n",
+            )
+            ttk.Label(
+                marco,
+                textvariable=self.resumen_variables[clave],
+                font=("Segoe UI", 10, "bold"),
+                justify="center",
+            ).grid(row=1, column=columna, padx=8, pady=(3, 0), sticky="n")
+
+    def _crear_acciones_resultados(self, marco_resultados):
+        """Crea los botones para representar y exportar la consulta."""
+        marco = ttk.Frame(marco_resultados)
+        marco.grid(
+            row=2,
+            column=0,
+            columnspan=2,
+            sticky="e",
+            pady=(10, 0),
+        )
+        self.boton_grafica = ttk.Button(
+            marco,
+            text="Mostrar gráfica",
+            command=self._mostrar_grafica,
+            state="disabled",
+        )
+        self.boton_grafica.grid(row=0, column=0, padx=(0, 8))
+        self.boton_exportar = ttk.Button(
+            marco,
+            text="Exportar CSV",
+            command=self._exportar_resultados,
+            state="disabled",
+        )
+        self.boton_exportar.grid(row=0, column=1)
 
     def _buscar_localidad(self, _evento=None):
         """Busca localidades y muestra las coincidencias recibidas."""
@@ -270,10 +381,88 @@ class AplicacionMeteorologica(tk.Tk):
                 ),
             )
 
+        self.localidad_consultada = localidad
+        self._actualizar_resumen()
+        self.boton_grafica.state(["!disabled"])
+        self.boton_exportar.state(["!disabled"])
         self.estado.set(
             f"Consulta completada: {len(self.registros)} días de "
             f"{localidad['nombre']}."
         )
+
+    def _actualizar_resumen(self):
+        """Calcula y presenta los indicadores de la consulta actual."""
+        resumen = calcular_resumen(self.registros)
+        self.resumen_variables["numero_dias"].set(str(resumen["numero_dias"]))
+        self.resumen_variables["temperatura_media"].set(
+            self._formatear_medida(resumen["temperatura_media"])
+        )
+        self.resumen_variables["maxima_absoluta"].set(
+            self._formatear_extremo(
+                resumen["maxima_absoluta"],
+                resumen["fecha_maxima"],
+            )
+        )
+        self.resumen_variables["minima_absoluta"].set(
+            self._formatear_extremo(
+                resumen["minima_absoluta"],
+                resumen["fecha_minima"],
+            )
+        )
+        self.resumen_variables["amplitud_media"].set(
+            self._formatear_medida(resumen["amplitud_media"])
+        )
+
+    def _mostrar_grafica(self):
+        """Abre una ventana con las tres series de temperatura."""
+        if not self.registros:
+            self.estado.set("Realiza una consulta antes de mostrar la gráfica.")
+            return
+
+        nombre = (
+            self.localidad_consultada["nombre"]
+            if self.localidad_consultada
+            else "la localidad seleccionada"
+        )
+        figura = crear_figura_temperaturas(self.registros, nombre)
+
+        ventana = tk.Toplevel(self)
+        ventana.title(f"Gráfica de temperaturas — {nombre}")
+        ventana.geometry("900x550")
+        ventana.minsize(700, 450)
+        ventana.transient(self)
+
+        lienzo = FigureCanvasTkAgg(figura, master=ventana)
+        lienzo.draw()
+        lienzo.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=10)
+        ventana.lienzo_grafica = lienzo
+        ventana.figura_grafica = figura
+
+    def _exportar_resultados(self):
+        """Permite elegir una ruta y exporta la consulta actual a CSV."""
+        if not self.registros:
+            self.estado.set("Realiza una consulta antes de exportar los datos.")
+            return
+
+        ruta = filedialog.asksaveasfilename(
+            parent=self,
+            title="Exportar resultados",
+            initialdir=Path(__file__).resolve().parent / "resultados",
+            initialfile=self._crear_nombre_exportacion(),
+            defaultextension=".csv",
+            filetypes=(("Archivos CSV", "*.csv"), ("Todos los archivos", "*.*")),
+        )
+        if not ruta:
+            self.estado.set("Exportación cancelada.")
+            return
+
+        try:
+            ruta_exportada = exportar_csv(self.registros, ruta)
+        except (OSError, ValueError) as error:
+            self.estado.set(f"No se pudo exportar el CSV: {error}")
+            return
+
+        self.estado.set(f"CSV exportado en: {ruta_exportada}")
 
     def _actualizar_localidad_seleccionada(self, _evento=None):
         """Muestra en la barra de estado la localidad elegida."""
@@ -306,6 +495,27 @@ class AplicacionMeteorologica(tk.Tk):
         elementos = self.tabla_resultados.get_children()
         if elementos:
             self.tabla_resultados.delete(*elementos)
+        self.localidad_consultada = None
+        self._reiniciar_resumen()
+
+    def _reiniciar_resumen(self):
+        """Limpia los indicadores y desactiva las acciones de resultados."""
+        for variable in self.resumen_variables.values():
+            variable.set("—")
+        self.boton_grafica.state(["disabled"])
+        self.boton_exportar.state(["disabled"])
+
+    def _crear_nombre_exportacion(self):
+        """Construye un nombre de archivo descriptivo y válido en Windows."""
+        nombre = (
+            self.localidad_consultada["nombre"]
+            if self.localidad_consultada
+            else "consulta"
+        )
+        municipio = nombre.strip().lower().replace(" ", "_")
+        inicio = formatear_fecha(self.registros[0]["fecha"]).replace("/", "-")
+        fin = formatear_fecha(self.registros[-1]["fecha"]).replace("/", "-")
+        return f"temperaturas_{municipio}_{inicio}_{fin}.csv"
 
     @staticmethod
     def _describir_localidad(localidad):
@@ -326,6 +536,21 @@ class AplicacionMeteorologica(tk.Tk):
     def _formatear_temperatura(valor):
         """Prepara una temperatura para la tabla conservando los ausentes."""
         return "—" if valor is None else f"{valor:.1f}"
+
+    @staticmethod
+    def _formatear_medida(valor):
+        """Prepara un indicador numérico expresado en grados Celsius."""
+        if valor is None:
+            return "—"
+        numero = f"{valor:.2f}".rstrip("0").rstrip(".")
+        return f"{numero} °C"
+
+    @classmethod
+    def _formatear_extremo(cls, valor, fecha):
+        """Prepara un extremo térmico junto con la fecha en que ocurrió."""
+        if valor is None or fecha is None:
+            return "—"
+        return f"{cls._formatear_medida(valor)}\n{formatear_fecha(fecha)}"
 
 
 def main():
