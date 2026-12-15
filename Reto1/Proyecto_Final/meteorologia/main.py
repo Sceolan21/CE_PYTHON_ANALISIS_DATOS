@@ -495,9 +495,10 @@ class AplicacionMeteorologica(tk.Tk):
                 self._describir_localidad(localidad),
             )
 
-        self.lista_localidades.selection_set(0)
-        self.lista_localidades.activate(0)
-        self._actualizar_localidad_seleccionada()
+        self.estado.set(
+            f"Se encontraron {len(self.localidades)} localidades. "
+            "Selecciona la correcta."
+        )
         LOGGER.info(
             "Búsqueda completada: %s (%d resultados)",
             nombre,
